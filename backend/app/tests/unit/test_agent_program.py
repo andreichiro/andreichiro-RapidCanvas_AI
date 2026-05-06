@@ -4,7 +4,8 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from app.agent.program import BlueskyExplainer, FinalizationContext
+from app.agent.finalize import FinalizationContext
+from app.agent.program import BlueskyExplainer
 from app.agent.quality_trace import quality_trace_payload
 from app.agent.runner import (
     AdapterMode,

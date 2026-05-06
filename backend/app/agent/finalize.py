@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Protocol
 
 from app.agent.evidence_contract import snippet_only_source_ids, source_text_by_id
 from app.agent.quality_trace import AgentQualityTrace, build_agent_quality_trace
@@ -18,6 +19,27 @@ from app.schemas.domain import (
     TraceEvent,
     TrustAssessment,
 )
+
+
+@dataclass(frozen=True)
+class FinalizationContext:
+    """Public runtime state needed to finalize an explainer response."""
+
+    output_guardrail: OutputGuardrail
+    adapter_mode: AdapterMode
+    adapter_notes: tuple[str, ...]
+    optimized_config: dict[str, Any]
+    trace_events: tuple[TraceEvent, ...]
+    provider_metadata: Mapping[str, Any]
+    revision_attempted: bool
+    revision_succeeded: bool
+
+
+class SupportsFinalizationContext(Protocol):
+    """Object that can expose finalization state without private attribute reads."""
+
+    def finalization_context(self) -> FinalizationContext:
+        """Return the public finalization context for the current run."""
 
 
 def finalize_explanation(
@@ -197,7 +219,7 @@ def _image_status_trace(documents: Sequence[ContextDocument]) -> list[dict[str, 
 
 
 def finalize_explainer_run(
-    program: Any,
+    program: SupportsFinalizationContext,
     *,
     started: float,
     draft: ExplanationDraft,

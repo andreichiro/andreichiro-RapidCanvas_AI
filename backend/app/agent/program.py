@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Sequence
 from time import perf_counter
 from typing import Any
 
@@ -15,9 +14,9 @@ from app.agent.evidence_contract import (
     snippet_only_source_ids,
     source_text_by_id,
 )
-from app.agent.finalize import finalize_explainer_run
+from app.agent.finalize import FinalizationContext, finalize_explainer_run
 from app.agent.quality_trace import AgentQualityTrace
-from app.agent.runner import AdapterMode, HeuristicSignatureRunner, QueryPlan, SignatureRunner
+from app.agent.runner import HeuristicSignatureRunner, QueryPlan, SignatureRunner
 from app.agent.sources import sources_for_response
 from app.agent.untrusted import scan_untrusted_flags
 from app.guardrails.output import ExplanationDraft, OutputGuardrail, ValidationResult
@@ -27,20 +26,6 @@ from app.schemas.api import ExplainRequest, ExplainResponse
 from app.schemas.domain import ContextDocument, Evidence, PostContext, TraceEvent, TrustAssessment
 
 _DspyModuleBase = dspy_module_base()
-
-
-@dataclass(frozen=True)
-class FinalizationContext:
-    """Public runtime state needed to finalize an explainer response."""
-
-    output_guardrail: OutputGuardrail
-    adapter_mode: AdapterMode
-    adapter_notes: tuple[str, ...]
-    optimized_config: dict[str, Any]
-    trace_events: tuple[TraceEvent, ...]
-    provider_metadata: Mapping[str, Any]
-    revision_attempted: bool
-    revision_succeeded: bool
 
 
 class BlueskyExplainer(_DspyModuleBase):  # type: ignore[misc, valid-type]

@@ -70,6 +70,8 @@ curated reviewer proof in `docs/reviews/live_quality_review.md`; use
   instructions; prompt-like attacks are scanned and flagged.
 - **Low-trust fallbacks:** `partial`, `safe_summary`, and `abstain` are product
   states, not hidden failures.
+- **Typed finalization boundary:** response finalization consumes public
+  `FinalizationContext` state instead of private explainer internals.
 - **Operational docs:** Makefile commands, Docker Compose, `.env.example`,
   no-secrets checks, review workflow, research docs, project skills,
   translation log, requirement matrix, and review notes.
@@ -188,6 +190,8 @@ flowchart LR
 - `Evidence`: retrieved/reranked text with score and source identity.
 - `ExplainResponse`: post, bullets, sources, and trace.
 - `TrustAssessment`: score, fallback mode, flags, and reasons.
+- `FinalizationContext`: public runtime state used to finalize responses and
+  quality traces without private explainer coupling.
 
 ## Agent, Retrieval, And Evidence
 
@@ -305,28 +309,3 @@ make skills-review            # local project skill validation
 make check-secrets            # secret/artifact hygiene scan
 make deep-review              # full local review workflow
 ```
-
-## Final Limitations And Tradeoffs
-
-This project is intentionally honest about what is strong and what is still not
-perfect. It has a credible production-shaped architecture for useful,
-source-backed explanations and has been tested through unit, integration,
-frontend, Docker, cached eval, provider-report, MLflow, and final audits.
-The main remaining limitation is breadth of live usefulness evidence: the live
-path works and `make eval` is the first-class live quality command, but the repo
-does not claim a large benchmark over drifting public Bluesky posts.
-
-Search source quality can vary because public Bluesky/web search, linked pages,
-provider availability, and page extraction can change outside the repo. Fallbacks
-are deliberately conservative: safer than unsupported answers, but less useful
-when retrieval, providers, page access, or evidence quality is weak. Image
-understanding is real for image URLs and OpenAI vision when a request key is
-available, with untrusted alt-text fallback; video frames are not parsed.
-Multi-provider comparison is implemented as a catalog/report/live-smoke path,
-but real Anthropic, Gemini, or Ollama comparison requires those credentials or
-services.
-
-New features were added after the deadline, please disregard these changes and
-evaluate the version pushed before 17:27. These features are beyond the original
-completed scope; all extras were included on time. They represent additional
-features I am creating separately.

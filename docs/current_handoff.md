@@ -1,6 +1,6 @@
 # Current Handoff
 
-Updated: 2026-05-05
+Updated: 2026-05-06
 Repository: `andreichiro/RapidCanvas`
 Current baseline: Gate 7 final A/B/C integration branch
 `codex/g7bc-final-integration` from `origin/main` Gate 6 integration commit
@@ -55,6 +55,11 @@ GitHub file-list labels were refreshed with the final beyond-scope note commit.
   `thread_context_fallback_guardrails_active`, public adapter mode is
   `deterministic_fallback` (rendered as deterministic fallback), and
   `scripts/review_quality.py` fails on old production-facing Gate/Dev labels.
+- P1 finalization is decoupled from `BlueskyExplainer` internals:
+  `FinalizationContext` now lives at the finalization boundary, the finalizer
+  accepts a typed `finalization_context()` protocol instead of `Any`, and tests
+  prove a context-only object can finalize a response without private program
+  fields.
 - The frontend now requires a masked OpenAI API-key field, and the default
   backend route requires either that transient `api_key` or local
   `OPENAI_API_KEY` before it runs embeddings/model-backed explanations. The
