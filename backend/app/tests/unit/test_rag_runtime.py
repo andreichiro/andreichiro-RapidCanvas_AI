@@ -20,6 +20,17 @@ class EmptyEmbeddingProvider:
         return []
 
 
+class QueryEmbeddingFailsProvider:
+    def __init__(self) -> None:
+        self._calls = 0
+
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        self._calls += 1
+        if self._calls == 1:
+            return [normalize_vector([1.0]) for _text in texts]
+        return []
+
+
 def _document() -> ContextDocument:
     return ContextDocument(
         id="D1",
@@ -46,6 +57,49 @@ def test_rag_service_degrades_empty_embedding_batch() -> None:
     assert "in_memory_fallback" in service.last_diagnostics.warnings
 
 
+def test_rag_service_does_not_clear_namespace_before_vector_collection_opens() -> None:
+    class ClearFailsIfCalledStore(InMemoryVectorStore):
+        def clear_namespace(self, namespace: str) -> None:
+            del namespace
+            raise RuntimeError("namespace was never opened")
+
+    service = RagService(
+        embedding_provider=EmptyEmbeddingProvider(),
+        vector_store=ClearFailsIfCalledStore(),
+        reranker=SimilarityReranker(),
+        chunking=ChunkingConfig(name="test", size=100, overlap=10),
+        retrieve_limit=1,
+        evidence_limit=1,
+    )
+
+    assert service.retrieve("mars", [_document()]) == []
+    assert "rag_embedding_shape_invalid" in service.last_diagnostics.warnings
+    assert all(
+        not warning.startswith("rag_namespace_clear_failed")
+        for warning in service.last_diagnostics.warnings
+    )
+
+
+def test_rag_service_keeps_clear_warning_after_query_embedding_failure() -> None:
+    class ClearFailsStore(InMemoryVectorStore):
+        def clear_namespace(self, namespace: str) -> None:
+            super().clear_namespace(namespace)
+            raise RuntimeError("clear failed")
+
+    service = RagService(
+        embedding_provider=QueryEmbeddingFailsProvider(),
+        vector_store=ClearFailsStore(),
+        reranker=SimilarityReranker(),
+        chunking=ChunkingConfig(name="test", size=100, overlap=10),
+        retrieve_limit=1,
+        evidence_limit=1,
+    )
+
+    assert service.retrieve("mars", [_document()]) == []
+    assert "rag_query_embedding_shape_invalid" in service.last_diagnostics.warnings
+    assert "rag_namespace_clear_failed:RuntimeError" in service.last_diagnostics.warnings
+
+
 def test_rag_service_records_qdrant_backend_when_vector_store_succeeds() -> None:
     class FakeQdrantStore(InMemoryVectorStore):
         backend_name = "qdrant_vector_store"
@@ -69,16 +123,21 @@ def test_rag_service_retries_in_memory_when_qdrant_runtime_fails() -> None:
     class FailingQdrantStore:
         backend_name = "qdrant_vector_store"
 
-        def recreate_collection(self, vector_size: int) -> None:
+        def ensure_collection(self, vector_size: int) -> None:
             del vector_size
             raise RuntimeError("qdrant down")
 
-        def upsert(self, chunks: object, embeddings: object) -> None:
-            del chunks, embeddings
+        def upsert(self, namespace: str, chunks: object, embeddings: object) -> None:
+            del namespace, chunks, embeddings
 
-        def query(self, embedding: list[float], limit: int) -> list[VectorSearchResult]:
-            del embedding, limit
+        def query(
+            self, namespace: str, embedding: list[float], limit: int
+        ) -> list[VectorSearchResult]:
+            del namespace, embedding, limit
             return []
+
+        def clear_namespace(self, namespace: str) -> None:
+            del namespace
 
     service = RagService(
         embedding_provider=KeywordEmbeddingProvider(),
@@ -119,15 +178,20 @@ def test_rag_service_falls_back_on_malformed_reranker_output() -> None:
 
 def test_rag_service_drops_malformed_vector_store_chunks() -> None:
     class BadVectorStore:
-        def recreate_collection(self, vector_size: int) -> None:
+        def ensure_collection(self, vector_size: int) -> None:
             del vector_size
 
-        def upsert(self, chunks: object, embeddings: object) -> None:
-            del chunks, embeddings
+        def upsert(self, namespace: str, chunks: object, embeddings: object) -> None:
+            del namespace, chunks, embeddings
 
-        def query(self, embedding: list[float], limit: int) -> list[VectorSearchResult]:
-            del embedding, limit
+        def query(
+            self, namespace: str, embedding: list[float], limit: int
+        ) -> list[VectorSearchResult]:
+            del namespace, embedding, limit
             return [VectorSearchResult(chunk=object(), score=1.0)]  # type: ignore[arg-type]
+
+        def clear_namespace(self, namespace: str) -> None:
+            del namespace
 
     service = RagService(
         embedding_provider=KeywordEmbeddingProvider(),
@@ -153,15 +217,20 @@ def test_rag_service_drops_malformed_vector_chunk_fields() -> None:
         text = "Mars context"
 
     class WeirdVectorStore:
-        def recreate_collection(self, vector_size: int) -> None:
+        def ensure_collection(self, vector_size: int) -> None:
             del vector_size
 
-        def upsert(self, chunks: object, embeddings: object) -> None:
-            del chunks, embeddings
+        def upsert(self, namespace: str, chunks: object, embeddings: object) -> None:
+            del namespace, chunks, embeddings
 
-        def query(self, embedding: list[float], limit: int) -> list[VectorSearchResult]:
-            del embedding, limit
+        def query(
+            self, namespace: str, embedding: list[float], limit: int
+        ) -> list[VectorSearchResult]:
+            del namespace, embedding, limit
             return [VectorSearchResult(chunk=WeirdChunk(), score=1.0)]  # type: ignore[arg-type]
+
+        def clear_namespace(self, namespace: str) -> None:
+            del namespace
 
     service = RagService(
         embedding_provider=KeywordEmbeddingProvider(),
@@ -183,15 +252,20 @@ def test_rag_service_drops_orphaned_vector_chunk_fields() -> None:
         text = "Mars context"
 
     class OrphanVectorStore:
-        def recreate_collection(self, vector_size: int) -> None:
+        def ensure_collection(self, vector_size: int) -> None:
             del vector_size
 
-        def upsert(self, chunks: object, embeddings: object) -> None:
-            del chunks, embeddings
+        def upsert(self, namespace: str, chunks: object, embeddings: object) -> None:
+            del namespace, chunks, embeddings
 
-        def query(self, embedding: list[float], limit: int) -> list[VectorSearchResult]:
-            del embedding, limit
+        def query(
+            self, namespace: str, embedding: list[float], limit: int
+        ) -> list[VectorSearchResult]:
+            del namespace, embedding, limit
             return [VectorSearchResult(chunk=OrphanChunk(), score=1.0)]  # type: ignore[arg-type]
+
+        def clear_namespace(self, namespace: str) -> None:
+            del namespace
 
     service = RagService(
         embedding_provider=KeywordEmbeddingProvider(),
@@ -208,9 +282,13 @@ def test_rag_service_drops_orphaned_vector_chunk_fields() -> None:
 
 def test_rag_service_quality_adjustment_beats_off_topic_vector_score() -> None:
     class FixedOrderStore(InMemoryVectorStore):
-        def query(self, embedding: list[float], limit: int) -> list[VectorSearchResult]:
+        def query(
+            self, namespace: str, embedding: list[float], limit: int
+        ) -> list[VectorSearchResult]:
             del embedding, limit
-            by_id = {chunk.document_id: chunk for chunk, _embedding in self._items}
+            by_id = {
+                chunk.document_id: chunk for chunk, _embedding in self.namespace_items(namespace)
+            }
             return [
                 VectorSearchResult(chunk=by_id["BAD"], score=1.0),
                 VectorSearchResult(chunk=by_id["GOOD"], score=0.35),
@@ -249,9 +327,13 @@ def test_rag_service_quality_adjustment_beats_off_topic_vector_score() -> None:
 
 def test_rag_service_combines_vector_reranker_quality_and_channel_scores() -> None:
     class FixedOrderStore(InMemoryVectorStore):
-        def query(self, embedding: list[float], limit: int) -> list[VectorSearchResult]:
+        def query(
+            self, namespace: str, embedding: list[float], limit: int
+        ) -> list[VectorSearchResult]:
             del embedding, limit
-            by_id = {chunk.document_id: chunk for chunk, _embedding in self._items}
+            by_id = {
+                chunk.document_id: chunk for chunk, _embedding in self.namespace_items(namespace)
+            }
             return [
                 VectorSearchResult(chunk=by_id["VECTOR"], score=0.95),
                 VectorSearchResult(chunk=by_id["BALANCED"], score=0.55),

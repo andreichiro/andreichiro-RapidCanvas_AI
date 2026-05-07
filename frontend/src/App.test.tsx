@@ -123,7 +123,11 @@ test("renders the application shell and provider selector", async () => {
   expect(await screen.findByLabelText("OpenAI API key")).toHaveAttribute("type", "password");
   expect(screen.getByText("Required for embeddings and model calls. Not saved.")).toBeVisible();
   expect(await screen.findByRole("combobox", { name: "Provider" })).toHaveTextContent("openai");
-  expect(screen.getByText("skipped - OPENAI_API_KEY is not configured - openai/gpt-4.1-mini")).toBeVisible();
+  expect(
+    screen.getByText(
+      "Skipped - OPENAI_API_KEY is not configured - default model openai/gpt-4.1-mini - comparison skipped",
+    ),
+  ).toBeVisible();
 });
 
 test("submits a Bluesky URL through the typed API client", async () => {
@@ -131,7 +135,7 @@ test("submits a Bluesky URL through the typed API client", async () => {
   render(<App />);
 
   await fillRequiredFields();
-  expect(screen.getByText("ready with request key - openai/gpt-4.1-mini")).toBeVisible();
+  expect(screen.getByText("Runnable with request key - default model openai/gpt-4.1-mini - comparison skipped")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Explain" }));
 
   expect(await screen.findByText("Fetched post text is available.")).toBeVisible();
@@ -200,7 +204,7 @@ test("keeps optional provider skip reasons visible when only OpenAI request key 
   const providerSelect = await screen.findByRole("combobox", { name: "Provider" });
   fireEvent.change(providerSelect, { target: { value: "ollama" } });
 
-  expect(screen.getByText("ready - llama3.2")).toBeVisible();
+  expect(screen.getByText("Runnable - default model llama3.2 - comparison configured, not run")).toBeVisible();
 });
 
 test("falls back to the local backend when same-origin preview is not the API", async () => {

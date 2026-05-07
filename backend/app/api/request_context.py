@@ -19,6 +19,21 @@ REQUEST_ID_HEADER = "X-Request-ID"
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,80}$")
 _current_request_id: ContextVar[str | None] = ContextVar("rapidcanvas_request_id", default=None)
 logger = logging.getLogger("app.api.request")
+_REQUEST_LOG_HANDLER_MARKER = "_rapidcanvas_request_log_handler"
+
+
+def configure_request_logging() -> None:
+    """Ensure structured request logs are emitted by local/container servers."""
+
+    logger.setLevel(logging.INFO)
+    for handler in logger.handlers:
+        if getattr(handler, _REQUEST_LOG_HANDLER_MARKER, False):
+            return
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    handler.setLevel(logging.INFO)
+    setattr(handler, _REQUEST_LOG_HANDLER_MARKER, True)
+    logger.addHandler(handler)
 
 
 def current_request_id() -> str | None:

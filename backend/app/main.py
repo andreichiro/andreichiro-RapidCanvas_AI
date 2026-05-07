@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.rate_limit import ExplainRateLimitMiddleware
-from app.api.request_context import RequestContextMiddleware
+from app.api.request_context import RequestContextMiddleware, configure_request_logging
 from app.api.routes import ExplainerService, create_api_router
 from app.config import get_settings
 
@@ -14,6 +14,7 @@ from app.config import get_settings
 def create_app(explainer: ExplainerService | None = None) -> FastAPI:
     """Create the FastAPI application."""
 
+    configure_request_logging()
     settings = get_settings()
     app = FastAPI(title=settings.app_name, version="0.1.0")
     if settings.enable_rate_limiting:

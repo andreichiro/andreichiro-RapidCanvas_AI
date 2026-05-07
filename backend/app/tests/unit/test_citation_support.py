@@ -117,6 +117,17 @@ def test_unrelated_primary_does_not_mask_snippet_only_broad_claim() -> None:
     assert "needs_primary_source" in result.issues
 
 
+def test_sparse_visible_post_can_support_conservative_meta_summary() -> None:
+    result = check_bullet_support(
+        'Sparse context: the visible post only says "rose".',
+        ["S-post"],
+        {"S-post": "rose"},
+    )
+
+    assert result.is_supported is True
+    assert result.issues == []
+
+
 def test_output_guardrail_uses_citation_support_map() -> None:
     draft = ExplanationDraft(
         bullets=[

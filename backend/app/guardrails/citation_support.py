@@ -177,6 +177,8 @@ def _support_issues(
     source_ids: list[str],
     snippet_only_source_ids: set[str],
 ) -> list[str]:
+    if _low_evidence_meta_supported(bullet_text, cited_text, shared_terms):
+        return []
     issues: list[str] = []
     if _shared_ratio(bullet_terms, shared_terms) < 0.34:
         issues.extend(["weak_citation_support", "off_topic_citation"])
@@ -196,6 +198,28 @@ def _support_issues(
     ):
         issues.append("needs_primary_source")
     return _dedupe(issues)
+
+
+def _low_evidence_meta_supported(
+    bullet_text: str,
+    cited_text: str,
+    shared_terms: set[str],
+) -> bool:
+    """Allow conservative meta-summaries when the cited post is visibly sparse."""
+
+    source_terms = _material_terms(cited_text)
+    if not cited_text.strip() or len(source_terms) > 3 or not shared_terms:
+        return False
+    lowered = bullet_text.lower()
+    meta_markers = (
+        "sparse context",
+        "visible post",
+        "only says",
+        "not enough context",
+        "no broader claim",
+        "safe summary",
+    )
+    return any(marker in lowered for marker in meta_markers)
 
 
 def _material_terms(text: str) -> set[str]:

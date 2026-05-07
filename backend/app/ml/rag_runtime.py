@@ -25,22 +25,29 @@ def ranked_rag_candidates(
     *,
     query_text: str,
     chunks: Sequence[T],
+    namespace: str,
     embedding_provider: Any,
     vector_store: Any,
     reranker: Any,
     retrieve_limit: int,
     evidence_limit: int,
 ) -> tuple[list[RerankCandidate[T]], list[str]]:
+    warnings: list[str] = []
+    ranked: list[RerankCandidate[T]] = []
+    namespace_opened = False
     try:
         chunk_embeddings = embedding_provider.embed([chunk.text for chunk in chunks])
         if not _valid_embedding_batch(chunk_embeddings, len(chunks)):
             return [], ["rag_embedding_shape_invalid"]
-        vector_store.recreate_collection(vector_size=len(chunk_embeddings[0]))
-        vector_store.upsert(chunks, chunk_embeddings)
+        vector_store.ensure_collection(vector_size=len(chunk_embeddings[0]))
+        namespace_opened = True
+        vector_store.upsert(namespace, chunks, chunk_embeddings)
         query_embeddings = embedding_provider.embed([query_text])
         if not _valid_embedding_batch(query_embeddings, 1):
-            return [], ["rag_query_embedding_shape_invalid"]
+            warnings.append("rag_query_embedding_shape_invalid")
+            return [], warnings
         search_results = vector_store.query(
+            namespace,
             query_embeddings[0],
             limit=min(retrieve_limit, len(chunks)),
         )
@@ -52,10 +59,18 @@ def ranked_rag_candidates(
             for result in search_results
         ]
         ranked = reranker.rerank(query_text, candidates, limit=evidence_limit)
-        ranked, warnings = _safe_ranked_candidates(ranked, candidates, evidence_limit)
+        ranked, reranker_warnings = _safe_ranked_candidates(ranked, candidates, evidence_limit)
+        warnings.extend(reranker_warnings)
         return _quality_adjusted_candidates(ranked, evidence_limit), warnings
     except Exception as exc:
-        return [], [f"rag_runtime_failed:{exc.__class__.__name__}"]
+        warnings.append(f"rag_runtime_failed:{exc.__class__.__name__}")
+        return [], warnings
+    finally:
+        if namespace_opened:
+            try:
+                vector_store.clear_namespace(namespace)
+            except Exception as exc:
+                warnings.append(f"rag_namespace_clear_failed:{exc.__class__.__name__}")
 
 
 def _valid_embedding_batch(value: object, expected_count: int) -> bool:
@@ -82,7 +97,8 @@ def _safe_ranked_candidates(
 
 def _chunk_candidates(items: Sequence[object]) -> list[RerankCandidate[T]]:
     return [
-        candidate for candidate in items
+        candidate
+        for candidate in items
         if isinstance(candidate, RerankCandidate) and _has_chunk_item(candidate.item)
     ]
 
@@ -106,7 +122,7 @@ def _quality_adjusted_candidates(
             _chunk_channel_prior(candidate.item),
         ),
         reverse=True,
-    )[:safe_limit(limit)]
+    )[: safe_limit(limit)]
 
 
 def _combined_candidate_score(candidate: RerankCandidate[T]) -> float:

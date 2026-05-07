@@ -2,6 +2,8 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 
 import App from "../App";
+import { explainPost, fetchProviders } from "../api/client";
+import { gate6NormalResponse } from "./fixtures/gate6QualityResponses";
 
 const providersPayload = {
   providers: [
@@ -88,4 +90,76 @@ test("does not render malformed successful JSON as an explanation", async () => 
     "API response did not match the explanation contract.",
   );
   expect(screen.queryByRole("heading", { name: "English explanation" })).not.toBeInTheDocument();
+});
+
+test("rejects malformed optional source quality fields before rendering", async () => {
+  vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+    const url = String(input);
+    if (url.endsWith("/api/explain")) {
+      return Promise.resolve(
+        jsonResponse({
+          ...gate6NormalResponse,
+          sources: [
+            {
+              ...gate6NormalResponse.sources[0],
+              quality_reasons: "not-an-array",
+            },
+            ...gate6NormalResponse.sources.slice(1),
+          ],
+        }),
+      );
+    }
+    return Promise.reject(new Error(`Unexpected request: ${url}`));
+  });
+
+  await expect(
+    explainPost({
+      include_trace: true,
+      post_url: "https://bsky.app/profile/example.com/post/3abcxyz",
+      provider: "openai",
+    }),
+  ).rejects.toThrow("API response did not match the explanation contract.");
+});
+
+test("normalizes legacy deterministic adapter mode without showing the old label", async () => {
+  vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+    const url = String(input);
+    if (url.endsWith("/api/explain")) {
+      return Promise.resolve(
+        jsonResponse({
+          ...gate6NormalResponse,
+          trace: {
+            ...gate6NormalResponse.trace,
+            adapter_mode: "deterministic_dev",
+          },
+        }),
+      );
+    }
+    return Promise.reject(new Error(`Unexpected request: ${url}`));
+  });
+
+  const response = await explainPost({
+    include_trace: true,
+    post_url: "https://bsky.app/profile/example.com/post/3abcxyz",
+    provider: "openai",
+  });
+
+  expect(response.trace.adapter_mode).toBe("deterministic_fallback");
+});
+
+test("rejects malformed provider status payloads", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    jsonResponse({
+      providers: [
+        {
+          name: "openai",
+          configured: true,
+          skipped_reason: null,
+          runnable: "yes",
+        },
+      ],
+    }),
+  );
+
+  await expect(fetchProviders()).rejects.toThrow("API provider response did not match the provider contract.");
 });

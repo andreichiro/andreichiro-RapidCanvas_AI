@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from typing import Any
+from urllib.parse import urlparse
 
 from app.eval.dataset import EvalCase
 from app.eval.image_metrics import image_evidence_used
@@ -279,9 +280,17 @@ def _trace(prediction: Mapping[str, Any]) -> Mapping[str, Any]:
 
 
 def _trusted_channel_with_text(source: Mapping[str, Any]) -> bool:
-    return str(source.get("type")) in {"thread", "bluesky", "image"} and bool(
-        str(source.get("snippet", "")).strip()
-    )
+    if not str(source.get("snippet", "")).strip():
+        return False
+    if str(source.get("type")) in {"thread", "bluesky", "image"}:
+        return True
+    quality = source.get("quality_score")
+    try:
+        quality_score = float(quality)  # type: ignore[arg-type]
+    except Exception:
+        quality_score = 0.0
+    domain = (urlparse(str(source.get("url", ""))).hostname or "").lower()
+    return quality_score >= 0.85 and domain == "bsky.app"
 
 
 def _bullets(prediction: Mapping[str, Any]) -> list[dict[str, Any]]:

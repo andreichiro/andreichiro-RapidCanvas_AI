@@ -60,6 +60,22 @@ GitHub file-list labels were refreshed with the final beyond-scope note commit.
   accepts a typed `finalization_context()` protocol instead of `Any`, and tests
   prove a context-only object can finalize a response without private program
   fields.
+- P1 Qdrant concurrency and retrieval scalability are now implemented:
+  vector-store calls use `ensure_collection()`, namespace-scoped `upsert()` and
+  `query()`, and `clear_namespace()` instead of shared collection recreation;
+  Qdrant collection names are model/dimension scoped; request namespaces include
+  a stable post/query fingerprint plus a per-request suffix; in-memory fallback
+  is namespace-isolated; linked-page fetch and search collection run with bounded
+  concurrency, deterministic ordering, and partial-result timeout warnings.
+  Acceptance tests now scan production vector code for shared collection
+  deletion/recreation regressions and assert namespace lifecycle signatures.
+- P1 safe fetch, robots, and search stability are now implemented:
+  linked-page fetches validate public HTTP(S) targets, userinfo, DNS, redirects,
+  peer addresses, content types, extraction, and robots.txt before accepting
+  page evidence. Robots checks use a small-timeout cached policy: explicit
+  disallow prevents page fetch, transient robots failures degrade to warnings,
+  and web search may keep only a snippet-only low-confidence fallback that is
+  marked `robots_disallowed` and rejected for citation eligibility.
 - The frontend now requires a masked OpenAI API-key field, and the default
   backend route requires either that transient `api_key` or local
   `OPENAI_API_KEY` before it runs embeddings/model-backed explanations. The
@@ -75,6 +91,13 @@ GitHub file-list labels were refreshed with the final beyond-scope note commit.
   source dev servers in one terminal. The frontend also falls back from `/api`
   to `http://127.0.0.1:8000` to avoid generic local `Failed to fetch` errors
   when the backend is reachable.
+- Ops hardening is implemented for the local review path: `make docker-up` runs
+  `scripts/check_docker_prereqs.py`, Docker Compose gates services with
+  healthchecks, FastAPI attaches sanitized `X-Request-ID` request context/logs,
+  and rate limiting trusts `X-Forwarded-For` only from configured proxy hosts.
+  CI now runs `make eval-cached` after `make deep-review`; live quality has a
+  separate manual workflow that requires the repository `OPENAI_API_KEY` secret
+  and uploads ignored report artifacts.
 - GEPA in this integration branch is real compiled metadata at
   `backend/app/agent/optimized/program.json` with a saved DSPy program under
   `backend/app/agent/optimized/program_compiled/`. The examples come from
@@ -126,6 +149,7 @@ GitHub file-list labels were refreshed with the final beyond-scope note commit.
 - Gate 2 is implemented: FastAPI/domain contracts are frozen in `backend/app/schemas/`, `backend/app/api/routes.py`, and `backend/app/deps.py`.
 - Gate 3 is implemented: `/api/explain` performs real Bluesky post/thread fetching and returns a schema-valid cited safe summary.
 - Gate 4 Dev A is merged into the baseline: Backend/API/Bluesky normalization covers URL parsing, DID/handle AT URI construction, real thread fetch, parent context, quote text, external links, image alt text/fullsize/thumb URLs, unavailable/blocked warnings, concise upstream error wrapping, and a read-only Bluesky `search_posts()` wrapper returning `ContextDocument` objects.
+- P1 Bluesky client split is implemented: `backend/app/clients/bsky.py` is a thin read-only ATProto wrapper, while `bsky_url.py`, `bsky_embeds.py`, and `bsky_normalize.py` own URL/AT URI helpers, embed extraction, thread normalization, deterministic timestamp fallback, and visible malformed/missing timestamp warnings.
 - Gate 4 Dev B is merged into the baseline: Search/RAG/source-safety modules cover web and Bluesky search adapters, safe linked-page fetching, prompt-injection scanning, sanitization, embeddings, Qdrant/in-memory retrieval, retrieval diagnostics, and reranking.
 - Gate 4 Dev E is merged into the baseline: the React frontend is componentized, typed against the API contract, and renders URL/provider input, a masked required OpenAI API-key field, loading/error states, cited bullets, sources, trust/fallback states, guardrail flags, and a trace panel.
 - Gate 4 Dev D is merged into the baseline: eval/docs/skills cover research docs, task packets, local project skills and validators, 18 synthetic cached eval cases, prompt-injection fixtures, deterministic metrics, selectable DSPy/Ragas/composite judges, fake/API eval modes, JSONL/Markdown/confusion/SVG/summary reports, and requirement-matrix coverage.

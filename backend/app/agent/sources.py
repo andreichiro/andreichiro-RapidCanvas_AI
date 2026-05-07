@@ -42,7 +42,7 @@ def post_source(post: PostContext, source_id: str) -> Source:
     source_type: SourceType = "thread"
     return Source(
         id=source_id,
-        title=f"Bluesky post by {post.author}",
+        title=f"Visible Bluesky post by {post.author}",
         url=post.url,
         type=source_type,
         snippet=compact_text(post.text, limit=260),

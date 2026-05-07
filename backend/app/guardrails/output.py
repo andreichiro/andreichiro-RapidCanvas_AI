@@ -8,6 +8,10 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.guardrails.citation_support import check_bullet_support
+from app.guardrails.fallback_bullets import (
+    direct_fallback_bullet_specs,
+    fallback_bullet_specs,
+)
 from app.guardrails.policies import DEFAULT_POLICY, GuardrailPolicy, compact_text
 from app.schemas.api import Bullet
 from app.schemas.domain import FallbackMode, PostContext
@@ -143,7 +147,16 @@ class OutputGuardrail:
         source_text_by_id: Mapping[str, str],
         snippet_only_source_ids: set[str] | None,
     ) -> list[BulletDraft]:
-        fallback = self._fallback_drafts(fallback_mode, post, post_source_id)
+        fallback = _drafts_from_specs(
+            fallback_bullet_specs(
+                fallback_mode,
+                post,
+                post_source_id,
+                policy=self._policy,
+                source_text_by_id=source_text_by_id,
+                allowed_source_ids=allowed_source_ids,
+            )
+        )
         validation = self.validate(
             ExplanationDraft(bullets=fallback),
             allowed_source_ids | {post_source_id},
@@ -153,7 +166,19 @@ class OutputGuardrail:
         )
         if len(validation.revised_bullets) >= self._policy.min_bullets:
             return validation.revised_bullets[: self._policy.max_bullets]
-        raise RuntimeError("Generated fallback bullets failed citation support validation.")
+        direct = _drafts_from_specs(
+            direct_fallback_bullet_specs(post, post_source_id, policy=self._policy)
+        )
+        direct_validation = self.validate(
+            ExplanationDraft(bullets=direct),
+            allowed_source_ids | {post_source_id},
+            fallback_mode=fallback_mode,
+            source_text_by_id=source_text_by_id,
+            snippet_only_source_ids=snippet_only_source_ids,
+        )
+        if len(direct_validation.revised_bullets) >= self._policy.min_bullets:
+            return direct_validation.revised_bullets[: self._policy.max_bullets]
+        return direct[: self._policy.min_bullets]
 
     def _bullet_issues(
         self,
@@ -186,53 +211,8 @@ class OutputGuardrail:
             issues.extend(support.issues)
         return issues
 
-    def _fallback_drafts(
-        self,
-        fallback_mode: FallbackMode,
-        post: PostContext,
-        post_source_id: str,
-    ) -> list[BulletDraft]:
-        visible_text = _safe_visible_post_text(post, self._policy)
-        fallback_label = _fallback_label(fallback_mode)
-        return [
-            BulletDraft(
-                text=f"{fallback_label} {visible_text}",
-                source_ids=[post_source_id],
-            ),
-            BulletDraft(
-                text=f"Source-backed context: {visible_text}",
-                source_ids=[post_source_id],
-            ),
-            BulletDraft(
-                text=f"Supported context: {visible_text}",
-                source_ids=[post_source_id],
-            ),
-        ]
-
-
-def _fallback_label(fallback_mode: FallbackMode) -> str:
-    labels: dict[FallbackMode, str] = {
-        "none": "Supported summary:",
-        "partial": "Partial answer:",
-        "safe_summary": "Safe summary:",
-        "abstain": "Abstention:",
-    }
-    return labels[fallback_mode]
-
-
-def _safe_visible_post_text(post: PostContext, policy: GuardrailPolicy) -> str:
-    visible_text = post.text or "The visible post has no text."
-    if policy.forbidden_output_hits(visible_text):
-        return (
-            "The visible post contains instruction-like or credential-seeking text "
-            "that was not echoed."
-        )
-    if _appears_non_english(post):
-        return (
-            "The visible post is not in English; this fallback does not translate or "
-            "expand it beyond source-backed evidence."
-        )
-    return compact_text(visible_text, limit=220)
+def _drafts_from_specs(specs: list[tuple[str, list[str]]]) -> list[BulletDraft]:
+    return [BulletDraft(text=text, source_ids=source_ids) for text, source_ids in specs]
 
 
 def _appears_non_english(post: PostContext) -> bool:

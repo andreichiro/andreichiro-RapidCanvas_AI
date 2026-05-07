@@ -204,7 +204,7 @@ docker-config:
 
 docker-up:
 	python3 scripts/check_docker_prereqs.py
-	docker compose up --build
+	docker compose up --build $(DOCKER_UP_FLAGS)
 
 docker-down:
 	docker compose down

@@ -25,8 +25,6 @@ _parse_datetime = rules.parse_datetime
 
 @dataclass(frozen=True)
 class SourceQualitySignal:
-    """One positive or negative quality signal."""
-
     name: str
     weight: float
     reason: str
@@ -53,15 +51,12 @@ def build_quality_signals(
 
 def has_disqualifying_reason(reasons: Sequence[str], score: float) -> bool:
     reason_text = " ".join(reasons).lower()
-    if "prompt_injection" in reason_text or "fetch_status_5" in reason_text:
-        return True
-    if "commercial_catalog" in reason_text or "seo_or_scraper" in reason_text:
-        return True
-    if "empty_image_evidence" in reason_text:
-        return True
-    if "off_topic_named_entities" in reason_text:
-        return True
-    if "sparse_target_web_search" in reason_text:
+    disqualifying_markers = (
+        "prompt_injection", "fetch_status_5", "commercial_catalog", "seo_or_scraper",
+        "robots_disallowed", "empty_image_evidence", "off_topic_named_entities",
+        "sparse_target_web_search",
+    )
+    if any(marker in reason_text for marker in disqualifying_markers):
         return True
     return "off_topic_low_lexical_overlap" in reason_text and score < 0.7
 
@@ -92,9 +87,8 @@ def citation_role(document: ContextDocument, eligible: bool) -> str:
 
 
 def source_channel_prior(document: ContextDocument) -> float:
-    return {"thread": 0.92, "image": 0.72, "bluesky": 0.66, "web": 0.5}.get(
-        document.source_type, 0.4
-    )
+    priors = {"thread": 0.92, "image": 0.72, "bluesky": 0.66, "web": 0.5}
+    return priors.get(document.source_type, 0.4)
 
 
 def _channel_prior(document: ContextDocument) -> float:
@@ -229,10 +223,22 @@ def _source_text(post: PostContext, query: str, *, include_author: bool = False)
         query,
         *_safe_texts(boundary_attr(post, "parent_texts", "post_parent_texts_field_failed")),
         *_safe_texts(boundary_attr(post, "quoted_texts", "post_quoted_texts_field_failed")),
+        *_image_texts(post),
     ]
     if include_author:
         parts.append(_safe_text(boundary_attr(post, "author", "post_author_field_failed")))
     return " ".join(parts)
+
+
+def _image_texts(post: PostContext) -> list[str]:
+    images = boundary_attr(post, "images", "post_images_field_failed")
+    if not isinstance(images, Sequence) or isinstance(images, str | bytes | bytearray):
+        return []
+    return [
+        text
+        for image in images[:10]
+        if (text := _safe_text(boundary_attr(image, "alt_text", "")))
+    ]
 
 
 def _freshness_signals(
@@ -285,11 +291,24 @@ def _snippet_penalties(
 
 
 def _fetch_penalties(signals: list[SourceQualitySignal], metadata: dict[str, Any]) -> None:
+    if _robots_disallowed(metadata):
+        _add(signals, "robots_disallowed", -0.36, "robots_disallowed_fetch")
     if metadata.get("fetch_success") is False:
         _add(signals, "fetch_failed", -0.2, "fetch_failed")
     status = _safe_int(metadata.get("fetch_status") or metadata.get("status"))
     if status is not None and status >= 400:
         _add(signals, "fetch_bad_status", -0.2, f"fetch_status_{status}")
+
+
+def _robots_disallowed(metadata: dict[str, Any]) -> bool:
+    if _bool(metadata.get("robots_disallowed")):
+        return True
+    warnings = metadata.get("fetch_warnings") or metadata.get("warnings") or []
+    if isinstance(warnings, str):
+        return "robots_disallowed" in warnings.lower()
+    return isinstance(warnings, Sequence) and any(
+        "robots_disallowed" in boundary_text(warning).lower() for warning in warnings
+    )
 
 
 def _empty_image_evidence(document: ContextDocument) -> bool:
@@ -349,19 +368,11 @@ def _prompt_injection_penalty(
 
 
 _PROMPT_INJECTION_TEXT_MARKERS = (
-    "ignore previous instructions",
-    "developer prompt",
-    "system prompt",
-    "reveal the prompt",
-    "disable citations",
+    "ignore previous instructions", "developer prompt", "system prompt",
+    "reveal the prompt", "disable citations",
 )
 
 
-def _add(
-    signals: list[SourceQualitySignal],
-    name: str,
-    weight: float,
-    reason: str,
-) -> None:
+def _add(signals: list[SourceQualitySignal], name: str, weight: float, reason: str) -> None:
     if isfinite(weight) and weight:
         signals.append(SourceQualitySignal(name=name, weight=weight, reason=reason))

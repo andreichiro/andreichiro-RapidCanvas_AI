@@ -1,8 +1,10 @@
 # RapidCanvas - Bluesky Contextual Post Explainer
 
-RapidCanvas is a production-shaped AI data product built for the Bluesky Post
-Explainer assignment. A user pastes a public Bluesky post URL and receives 3-5
-concise, cited bullets explaining the post's broader context.
+RapidCanvas is a 48-hour proof of concept built for the Bluesky Post Explainer
+to exemplify software architecture, product features, and good practices for
+building AI data products focused on agentic systems. A user pastes a public
+Bluesky post URL and receives 3-5 concise, cited bullets explaining the post's
+broader context.
 
 The project is intentionally more than a prompt wrapper. The model is one
 component inside a system that acquires evidence, normalizes context, defends
@@ -62,7 +64,8 @@ curated reviewer proof in `docs/reviews/live_quality_review.md`; use
 - **DSPy workflow:** named modules for classification, query planning,
   explanation, validation, trust assessment, judge support, and optimization.
 - **Qdrant vector retrieval:** chunked context, OpenAI embeddings, Qdrant local
-  or remote URL support, reranking, and stable evidence/source IDs.
+  or remote URL support, request-isolated namespaces, reranking, and stable
+  evidence/source IDs.
 - **Bounded adaptive retrieval:** at most one extra safe query can run when
   first-round evidence is weak. It stops early on sufficient trust and skips
   after pre-retrieval prompt-injection risk.
@@ -89,6 +92,15 @@ key into the masked field, leave provider as `openai`, and click **Explain**.
 `make run` starts the React UI, FastAPI backend, Qdrant, and MLflow UI. No API
 key is baked into Docker images or Compose; the key is supplied through the
 masked required OpenAI API-key field for the current request only.
+
+Before Compose starts, `make run`/`make docker-up` runs
+`python3 scripts/check_docker_prereqs.py`. The preflight verifies the Docker
+daemon is reachable, at least 10 GiB is free, and ports 5173, 8000, 6333, and
+5000 are available. Compose healthchecks then gate backend startup on healthy
+Qdrant and MLflow services, and gate frontend startup on the backend health
+route. For detached local verification, run
+`make docker-up DOCKER_UP_FLAGS=-d`, check the four service health endpoints,
+then stop the stack with `make docker-down`.
 
 For source development without Docker, use `make dev`. It installs or refreshes
 backend/frontend dependencies, then starts fixed-port FastAPI and Vite servers
@@ -209,7 +221,10 @@ flowchart LR
 ```
 
 The retrieval layer uses chunking variants, OpenAI embeddings, Qdrant vector
-search, safe in-memory fallback, reranking, and stable evidence/source IDs.
+search, request-isolated namespaces, safe in-memory fallback, reranking, and
+stable evidence/source IDs. Linked-page fetches and search collection run with
+bounded concurrency, deterministic result ordering, and partial-result timeout
+warnings.
 Common non-fatal retrieval diagnostics, such as Qdrant fallback, content
 truncation, HTTP 403 source pages, empty extracted text, and Bluesky search
 outages, are summarized as retrieval notes in the UI while raw trace remains
@@ -228,10 +243,12 @@ flowchart LR
 
 The scanner detects attacks such as "ignore previous instructions", "system
 prompt", "API key", "do not cite", "disable citations", "tool call", "POST to",
-and "delete". The fetch layer blocks private/local URLs and `file://` targets.
-Output guardrails require 3-5 bullets in normal mode and citations for factual
-claims. Video embeds are explicitly marked as unparsed; video posts still use
-their text, thread, link, and image evidence, but the app does not claim to
+and "delete". The fetch layer blocks private/local URLs and `file://` targets,
+checks robots.txt before page fetches, and keeps robots-disallowed search hits
+as low-confidence snippet evidence only. Output guardrails require 3-5 bullets
+in normal mode and citations for factual claims. Video embeds are explicitly
+marked as unparsed; video posts still use their text, thread, link, and image
+evidence, but the app does not claim to
 parse video frames.
 
 ## Evaluation Strategy
@@ -258,6 +275,21 @@ reply/quote/link/image context, ambiguous acronyms, sparse context,
 unavailable/deleted posts, prompt injection, contradictory sources, and
 low-evidence behavior.
 
+The project follows a test-driven review strategy rather than relying on one
+large smoke test. `make deep-review` consolidates backend unit/integration tests
+(546), frontend component/runtime tests (45), secret hygiene, config validation,
+frontend audit/build, optional dependency resolution, requirement and staff
+matrix reviews, maintainability checks, API smoke, and frontend smoke. Focused
+tests cover citation support, source quality, robots/fetch safety, Bluesky
+normalization, Qdrant namespace isolation, request tracing, Docker preflight,
+runtime response validation, GEPA, MLflow, and live-quality scoring.
+
+CI runs `make deep-review` and `make eval-cached` on push, pull request, and
+manual dispatch. The separate `Manual Live Eval` workflow is `workflow_dispatch`
+only; it requires the repository `OPENAI_API_KEY` secret, runs the live eval and
+live-quality reports, rechecks secret hygiene, and uploads ignored report
+artifacts without committing generated output.
+
 The scoring focuses on expected-point recall, citation coverage, unsupported
 claims, fallback correctness, prompt-injection resistance, private URL blocking,
 source leakage, final-response correctness, and latency. Cached fixtures are the
@@ -275,11 +307,20 @@ backend/app/agent/optimized/program_compiled/
 
 The checked-in program metadata records the eval-dataset bridge and current
 optimization score. Loader use still depends on DSPy and provider credentials.
+The optimization dataset bridge also records citation-eligible source IDs,
+expected citation relevance, expected source-quality scores, and a
+source-quality policy version so weak or off-topic evidence can be penalized in
+future optimization runs. The saved program explicitly reports whether it is
+dry-run metadata or a loadable compiled DSPy artifact.
 
 `make mlflow-log` creates a local file-backed MLflow run and exercises
 `mlflow.dspy.log_model`. Docker Compose also exposes the MLflow UI on port 5000.
 This is local ops plumbing, not a hosted experiment workflow. `mlruns/` is
 ignored.
+The MLflow manifest captures provider metadata, models, chunk/retrieval
+settings, retrieval backend, vision status, source-quality policy, cached eval
+metrics, provider-comparison status, live-quality report snapshot,
+optimized-program artifact status, and a requirements-matrix snapshot.
 
 ## Tooling And Commands
 

@@ -17,6 +17,7 @@ from app.clients.extraction import (
     first_blocked_address_warning,
     validate_public_http_url,
 )
+from app.clients.robots import RobotsCheck, RobotsPolicy
 from app.guardrails.prompt_injection import sanitize_context_document
 from app.ml.boundary import boundary_text
 from app.schemas.domain import ContextDocument
@@ -51,12 +52,20 @@ class LinkedPageFetcher:
         max_redirects: int = 3,
         resolver: Resolver = default_resolver,
         client_factory: ClientFactory | None = None,
+        robots_policy: RobotsPolicy | None = None,
     ) -> None:
         self._timeout_seconds = timeout_seconds
         self._max_bytes = max_bytes
         self._max_redirects = max_redirects
         self._resolver = resolver
         self._client_factory = client_factory or self._default_client_factory
+        self._robots_policy = (
+            robots_policy
+            if robots_policy is not None
+            else RobotsPolicy(timeout_seconds=min(timeout_seconds, 1.0), resolver=resolver)
+            if client_factory is None
+            else None
+        )
 
     @property
     def resolver(self) -> Resolver:
@@ -93,12 +102,25 @@ class LinkedPageFetcher:
                 return FetchResult(document=None, warnings=safety.warnings, blocked=True)
             current_url = _url_text(current_url)
 
+            robots_result = await self._robots_check(current_url)
+            if robots_result is not None:
+                for warning in robots_result.warnings:
+                    if warning not in warnings:
+                        warnings.append(warning)
+                if not robots_result.allowed:
+                    return FetchResult(document=None, warnings=tuple(warnings))
+
             step = await self._fetch_step(client, current_url, source_id, warnings, redirect_count)
             if step.result is not None:
                 return step.result
             if step.next_url is not None:
                 current_url = step.next_url
         return FetchResult(document=None, warnings=("redirect_loop_unresolved",))
+
+    async def _robots_check(self, url: str) -> RobotsCheck | None:
+        if self._robots_policy is None:
+            return None
+        return await self._robots_policy.allowed(url)
 
     async def _fetch_step(
         self,

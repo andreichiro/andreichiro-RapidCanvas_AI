@@ -1,70 +1,37 @@
-export type Bullet = {
-  text: string;
-  source_ids: string[];
-};
+import { parseExplainResponse, parseProvidersResponse } from "./validation";
 
-export type Source = {
-  id: string;
-  title: string;
-  url: string;
-  type: "thread" | "bluesky" | "web" | "image";
-  snippet: string;
-  quality_score?: number | null;
-  quality_reasons?: string[];
-  citation_eligible?: boolean | null;
-};
-
-export type Trace = {
-  request_id?: string | null;
-  provider?: string | null;
-  vector_store_backend?: string | null;
-  category: string;
-  queries: string[];
-  warnings: string[];
-  latency_ms: number;
-  trust_score: number;
-  fallback_mode: "none" | "partial" | "abstain" | "safe_summary";
-  guardrail_flags: string[];
-  adapter_mode: "none" | "deterministic_fallback";
-  adapter_notes: string[];
-  source_quality?: Array<Record<string, unknown>>;
-  image_status?: Array<Record<string, unknown>>;
-  live_quality_notes?: string[];
-};
-
-export type ExplainResponse = {
-  post: {
-    url: string;
-    author: string;
-    text: string;
-    created_at: string;
-  };
-  bullets: Bullet[];
-  sources: Source[];
-  trace: Trace;
-};
-
-export type ProviderInfo = {
-  name: string;
-  configured: boolean;
-  skipped_reason: string | null;
-  runnable: boolean;
-  default_model: string | null;
-  comparison_status: "ran" | "skipped" | "configured_not_run" | null;
-};
-
-export type ExplainRequest = {
-  post_url: string;
-  provider: string;
-  include_trace: boolean;
-  api_key?: string;
-};
+export type { Bullet, ExplainRequest, ExplainResponse, ProviderInfo, Source, Trace } from "./types";
+import { type ExplainRequest, type ExplainResponse, type ProviderInfo } from "./types";
 
 type ApiErrorPayload = {
-  detail?: string | { message?: string } | Array<{ msg?: string; message?: string }>;
+  code?: string;
+  error?: string;
+  detail?:
+    | string
+    | { code?: string; error?: string; message?: string; details?: string[]; reason?: string }
+    | Array<{ msg?: string; message?: string; type?: string }>;
+  message?: string;
 };
 
-class ApiHttpError extends Error {}
+type ParsedApiError = {
+  code?: string;
+  details: string[];
+  message: string;
+};
+
+export class ApiRequestError extends Error {
+  code?: string;
+  details: string[];
+  status?: number;
+
+  constructor(message: string, options: { code?: string; details?: string[]; status?: number } = {}) {
+    super(message);
+    this.name = "ApiRequestError";
+    this.code = options.code;
+    this.details = options.details ?? [];
+    this.status = options.status;
+  }
+}
 
 const LOCAL_BACKEND_BASE_URL = "http://127.0.0.1:8000";
 
@@ -101,20 +68,35 @@ function isJsonResponse(response: Response): boolean {
   return (response.headers.get("Content-Type") ?? "").toLowerCase().includes("application/json");
 }
 
-async function readError(response: Response): Promise<string> {
+async function readStructuredError(response: Response): Promise<ParsedApiError> {
   const fallback = response.statusText || `Request failed with status ${response.status}.`;
 
   try {
     const payload = (await response.json()) as ApiErrorPayload;
+    const code = payload.code ?? payload.error;
+    if (typeof payload.message === "string" && payload.message.trim()) {
+      return { code, details: [], message: payload.message.trim() };
+    }
     if (typeof payload.detail === "string") {
-      return payload.detail;
+      return { code, details: [], message: payload.detail };
     }
     if (Array.isArray(payload.detail)) {
-      return payload.detail.map((item) => item.message ?? item.msg).filter(Boolean).join("; ") || fallback;
+      const details = payload.detail.map((item) => item.message ?? item.msg).filter(isString);
+      const detailCode = payload.detail.find((item) => typeof item.type === "string")?.type;
+      return { code: code ?? detailCode, details, message: details.join("; ") || fallback };
     }
-    return payload.detail?.message ?? fallback;
+    if (payload.detail) {
+      const detailCode = payload.detail.code ?? payload.detail.error;
+      const details = Array.isArray(payload.detail.details) ? payload.detail.details.filter(isString) : [];
+      return {
+        code: code ?? detailCode,
+        details,
+        message: payload.detail.message ?? payload.detail.reason ?? fallback,
+      };
+    }
+    return { code, details: [], message: fallback };
   } catch {
-    return fallback;
+    return { details: [], message: fallback };
   }
 }
 
@@ -130,7 +112,12 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
       }
       const response = await fetch(apiUrl(baseUrl, path), init);
       if (!response.ok) {
-        const error = new ApiHttpError(await readError(response));
+        const parsedError = await readStructuredError(response);
+        const error = new ApiRequestError(parsedError.message, {
+          code: parsedError.code,
+          details: parsedError.details,
+          status: response.status,
+        });
         if (!isLast && response.status === 404) {
           lastError = error;
           continue;
@@ -147,7 +134,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
       }
       return (await response.json()) as T;
     } catch (caught) {
-      if (caught instanceof ApiHttpError) {
+      if (caught instanceof ApiRequestError) {
         throw caught;
       }
       const error = caught instanceof Error ? caught : new Error("Unable to reach the API server.");
@@ -168,8 +155,8 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export async function fetchProviders(): Promise<ProviderInfo[]> {
-  const payload = await requestJson<{ providers: ProviderInfo[] }>("/api/providers");
-  return payload.providers;
+  const payload = await requestJson<unknown>("/api/providers");
+  return parseProvidersResponse(payload);
 }
 
 export async function explainPost(request: ExplainRequest, signal?: AbortSignal): Promise<ExplainResponse> {
@@ -182,92 +169,6 @@ export async function explainPost(request: ExplainRequest, signal?: AbortSignal)
   return parseExplainResponse(payload);
 }
 
-function parseExplainResponse(payload: unknown): ExplainResponse {
-  if (!isExplainResponse(payload)) {
-    throw new Error("API response did not match the explanation contract.");
-  }
-  return payload;
-}
-
-function isExplainResponse(payload: unknown): payload is ExplainResponse {
-  if (!isRecord(payload)) {
-    return false;
-  }
-  return (
-    isPost(payload.post) &&
-    isArrayOf(payload.bullets, isBullet) &&
-    payload.bullets.length >= 3 &&
-    payload.bullets.length <= 5 &&
-    isArrayOf(payload.sources, isSource) &&
-    payload.sources.length >= 1 &&
-    isTrace(payload.trace)
-  );
-}
-
-function isPost(value: unknown): value is ExplainResponse["post"] {
-  return (
-    isRecord(value) &&
-    isString(value.url) &&
-    isString(value.author) &&
-    isString(value.text) &&
-    isString(value.created_at)
-  );
-}
-
-function isBullet(value: unknown): value is Bullet {
-  return isRecord(value) && isString(value.text) && isArrayOf(value.source_ids, isString);
-}
-
-function isSource(value: unknown): value is Source {
-  return (
-    isRecord(value) &&
-    isString(value.id) &&
-    isString(value.title) &&
-    isString(value.url) &&
-    isSourceType(value.type) &&
-    isString(value.snippet)
-  );
-}
-
-function isTrace(value: unknown): value is Trace {
-  return (
-    isRecord(value) &&
-    isString(value.category) &&
-    isArrayOf(value.queries, isString) &&
-    isArrayOf(value.warnings, isString) &&
-    isNumber(value.latency_ms) &&
-    isNumber(value.trust_score) &&
-    isFallbackMode(value.fallback_mode) &&
-    isArrayOf(value.guardrail_flags, isString) &&
-    isAdapterMode(value.adapter_mode) &&
-    isArrayOf(value.adapter_notes, isString)
-  );
-}
-
-function isSourceType(value: unknown): value is Source["type"] {
-  return value === "thread" || value === "bluesky" || value === "web" || value === "image";
-}
-
-function isFallbackMode(value: unknown): value is Trace["fallback_mode"] {
-  return value === "none" || value === "partial" || value === "abstain" || value === "safe_summary";
-}
-
-function isAdapterMode(value: unknown): value is Trace["adapter_mode"] {
-  return value === "none" || value === "deterministic_fallback";
-}
-
-function isArrayOf<T>(value: unknown, guard: (item: unknown) => item is T): value is T[] {
-  return Array.isArray(value) && value.every(guard);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function isString(value: unknown): value is string {
   return typeof value === "string";
-}
-
-function isNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
 }

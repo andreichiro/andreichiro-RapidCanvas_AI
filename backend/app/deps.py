@@ -202,6 +202,9 @@ def _runtime_retrieval_settings(retrieval_module: Any, settings: Settings) -> An
             max_queries=settings.retrieval_max_queries,
             search_limit_per_provider=settings.retrieval_search_limit_per_provider,
             linked_page_limit=settings.retrieval_linked_page_limit,
+            linked_page_concurrency=settings.retrieval_linked_page_concurrency,
+            search_concurrency=settings.retrieval_search_concurrency,
+            retrieval_timeout_seconds=settings.retrieval_timeout_seconds,
         )
     except TypeError:
         return settings_type()
@@ -234,8 +237,10 @@ def _accepts_keyword(callable_obj: Any, keyword: str) -> bool:
         return False
     return any(
         param.kind is Parameter.VAR_KEYWORD
-        or (param.kind in {Parameter.KEYWORD_ONLY, Parameter.POSITIONAL_OR_KEYWORD}
-            and param.name == keyword)
+        or (
+            param.kind in {Parameter.KEYWORD_ONLY, Parameter.POSITIONAL_OR_KEYWORD}
+            and param.name == keyword
+        )
         for param in params
     )
 

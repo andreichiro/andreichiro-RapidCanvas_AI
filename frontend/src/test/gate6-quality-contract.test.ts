@@ -3,6 +3,8 @@ import { expect, test } from "vitest";
 import { type ExplainResponse } from "../api/client";
 import appSource from "../App.tsx?raw";
 import apiClientSource from "../api/client.ts?raw";
+import apiTypesSource from "../api/types.ts?raw";
+import apiValidationSource from "../api/validation.ts?raw";
 import citationChipSource from "../components/CitationChip.tsx?raw";
 import errorBannerSource from "../components/ErrorBanner.tsx?raw";
 import guardrailFlagsSource from "../components/GuardrailFlags.tsx?raw";
@@ -39,6 +41,8 @@ const gate6Responses: ExplainResponse[] = [
 const productionSourceFiles: Array<{ path: string; text: string }> = [
   { path: "App.tsx", text: appSource },
   { path: "api/client.ts", text: apiClientSource },
+  { path: "api/types.ts", text: apiTypesSource },
+  { path: "api/validation.ts", text: apiValidationSource },
   { path: "components/CitationChip.tsx", text: citationChipSource },
   { path: "components/ErrorBanner.tsx", text: errorBannerSource },
   { path: "components/GuardrailFlags.tsx", text: guardrailFlagsSource },
@@ -98,7 +102,12 @@ test("production frontend code renders backend quality fields without making qua
     "fallback_mode",
     "safe_summary",
     "video_embed_unparsed",
+    "comparison_status",
     "configured_not_run",
+    "deterministic_dev",
+    "missing_request_api_key",
+    "quality_score",
+    "request_canceled",
   ]);
   const snakeCaseStringLiteralPattern = /["'`]([a-z]+(?:_[a-z]+)+)["'`]/g;
 
